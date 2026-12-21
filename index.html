@@ -72,6 +72,18 @@
       animation: pulse 1.2s infinite;
     }
 
+    #error-box {
+      background: #450a0a;
+      border: 1px solid #ef4444;
+      color: #fca5a5;
+      padding: 10px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      text-align: left;
+      margin-top: 12px;
+      white-space: pre-wrap;
+    }
+
     @keyframes pulse {
       0%, 100% { opacity: 1; }
       50% { opacity: 0.5; }
@@ -81,7 +93,6 @@
       display: none !important;
     }
 
-    /* 難易度選択ボタン */
     .diff-group {
       display: flex;
       flex-direction: column;
@@ -120,7 +131,6 @@
       opacity: 0.9;
     }
 
-    /* ステータスバー */
     .stats-bar {
       display: flex;
       justify-content: space-between;
@@ -141,7 +151,6 @@
       color: var(--accent);
     }
 
-    /* タイマーバー */
     .timer-track {
       width: 100%;
       height: 10px;
@@ -158,7 +167,6 @@
       transition: width 0.2s linear;
     }
 
-    /* 問題表示エリア */
     .question-box {
       background: #0f172a;
       border: 2px solid var(--border);
@@ -184,7 +192,6 @@
       letter-spacing: 0.04em;
     }
 
-    /* 4択ボタン */
     .choices-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -234,7 +241,6 @@
     .fb-ok { color: var(--correct); }
     .fb-ng { color: var(--wrong); }
 
-    /* 結果画面 */
     .result-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -268,14 +274,15 @@
     <div class="subtitle">60秒タイムアタック・数学クイズ</div>
 
     <div id="loading">Python環境を起動中...</div>
+    <div id="error-box" class="hidden"></div>
 
     <!-- スタート画面 -->
     <div id="start-screen" class="hidden">
       <p style="margin: 0 0 8px 0; font-size: 0.95rem;">難易度を選んでスタート！</p>
       <div class="diff-group">
-        <button id="btn-easy" class="btn btn-easy">かんたん（足し算・引き算・九九）</button>
-        <button id="btn-normal" class="btn btn-normal">ふつう（2桁計算・かっこ・累乗）</button>
-        <button id="btn-hard" class="btn btn-hard">むずかしい（負の数・平方根・1次方程式）</button>
+        <button id="btn-easy" class="btn btn-easy" py-click="start_easy">かんたん（足し算・引き算・九九）</button>
+        <button id="btn-normal" class="btn btn-normal" py-click="start_normal">ふつう（2桁計算・かっこ・累乗）</button>
+        <button id="btn-hard" class="btn btn-hard" py-click="start_hard">むずかしい（負の数・平方根・1次方程式）</button>
       </div>
     </div>
 
@@ -297,10 +304,10 @@
       </div>
 
       <div class="choices-grid" id="choices">
-        <button class="choice-btn" id="c-0"></button>
-        <button class="choice-btn" id="c-1"></button>
-        <button class="choice-btn" id="c-2"></button>
-        <button class="choice-btn" id="c-3"></button>
+        <button class="choice-btn" id="c-0" py-click="ans_0"></button>
+        <button class="choice-btn" id="c-1" py-click="ans_1"></button>
+        <button class="choice-btn" id="c-2" py-click="ans_2"></button>
+        <button class="choice-btn" id="c-3" py-click="ans_3"></button>
       </div>
 
       <div id="feedback"></div>
@@ -327,120 +334,244 @@
           <div id="res-combo" class="result-val">0</div>
         </div>
       </div>
-      <button id="btn-retry" class="btn btn-primary">難易度選択にもどる</button>
+      <button id="btn-retry" class="btn btn-primary" py-click="go_home">難易度選択にもどる</button>
     </div>
   </div>
 
-  <script type="py">
-    import random
-    import asyncio
-    from js import document
-    from pyodide.ffi import create_proxy
+<script type="py">
+import random
+import asyncio
+import traceback
+from js import document
 
-    TOTAL_TIME = 60
+TOTAL_TIME = 60
 
-    class MathQuizGame:
-        def __init__(self):
-            self.difficulty = "easy"
-            self.score = 0
-            self.combo = 0
-            self.max_combo = 0
-            self.correct_count = 0
-            self.total_count = 0
-            self.time_left = TOTAL_TIME
-            self.running = False
-            self.locked = False
-            self.current_answer = 0
-            self.current_choices = []
+class MathQuizGame:
+    def __init__(self):
+        self.difficulty = "easy"
+        self.score = 0
+        self.combo = 0
+        self.max_combo = 0
+        self.correct_count = 0
+        self.total_count = 0
+        self.time_left = TOTAL_TIME
+        self.running = False
+        self.locked = False
+        self.current_answer = 0
+        self.current_choices = []
 
-        def show_screen(self, screen_id):
-            for sid in ["start-screen", "game-screen", "result-screen"]:
-                el = document.getElementById(sid)
-                if sid == screen_id:
-                    el.classList.remove("hidden")
-                else:
-                    el.classList.add("hidden")
+    def show_screen(self, screen_id):
+        for sid in ["start-screen", "game-screen", "result-screen"]:
+            el = document.getElementById(sid)
+            if sid == screen_id:
+                el.classList.remove("hidden")
+            else:
+                el.classList.add("hidden")
 
-        def generate_question(self):
-            label = "計算してください"
-            if self.difficulty == "easy":
-                op = random.choice(["+", "-", "×"])
-                if op == "+":
-                    a, b = random.randint(2, 25), random.randint(2, 25)
+    def generate_question(self):
+        label = "計算してください"
+        if self.difficulty == "easy":
+            op = random.choice(["+", "-", "×"])
+            if op == "+":
+                a, b = random.randint(2, 25), random.randint(2, 25)
+                q, ans = f"{a} + {b} = ?", a + b
+            elif op == "-":
+                a, b = random.randint(5, 30), random.randint(2, 20)
+                if a < b:
+                    a, b = b, a
+                q, ans = f"{a} - {b} = ?", a - b
+            else:
+                a, b = random.randint(2, 9), random.randint(2, 9)
+                q, ans = f"{a} × {b} = ?", a * b
+
+        elif self.difficulty == "normal":
+            qtype = random.choice(["addsub", "mul", "paren", "pow"])
+            if qtype == "addsub":
+                a, b = random.randint(15, 89), random.randint(15, 79)
+                if random.random() < 0.5:
                     q, ans = f"{a} + {b} = ?", a + b
-                elif op == "-":
-                    a, b = random.randint(5, 30), random.randint(2, 20)
+                else:
                     if a < b:
                         a, b = b, a
                     q, ans = f"{a} - {b} = ?", a - b
+            elif qtype == "mul":
+                a, b = random.randint(11, 19), random.randint(3, 9)
+                q, ans = f"{a} × {b} = ?", a * b
+            elif qtype == "paren":
+                a, b, c = random.randint(2, 12), random.randint(2, 10), random.randint(2, 6)
+                q, ans = f"({a} + {b}) × {c} = ?", (a + b) * c
+            else:
+                a = random.randint(2, 12)
+                q, ans = f"{a}² = ?", a * a
+
+        else:
+            qtype = random.choice(["neg", "sqrt", "eq", "mix"])
+            if qtype == "neg":
+                a = random.randint(-15, -2)
+                b = random.randint(-12, 12)
+                if b == 0:
+                    b = 5
+                op = random.choice(["+", "-"])
+                b_str = f"({b})" if b < 0 else str(b)
+                ans = a + b if op == "+" else a - b
+                q = f"{a} {op} {b_str} = ?"
+            elif qtype == "sqrt":
+                ans = random.randint(2, 15)
+                q = f"√{ans * ans} = ?"
+            elif qtype == "eq":
+                label = "x の値を求めてください"
+                a = random.randint(2, 7)
+                x = random.randint(-6, 12)
+                b = random.randint(-15, 15)
+                c = a * x + b
+                if b > 0:
+                    q = f"{a}x + {b} = {c}"
+                elif b < 0:
+                    q = f"{a}x - {abs(b)} = {c}"
                 else:
-                    a, b = random.randint(2, 9), random.randint(2, 9)
-                    q, ans = f"{a} × {b} = ?", a * b
+                    q = f"{a}x = {c}"
+                ans = x
+            else:
+                a, b, c = random.randint(3, 15), random.randint(2, 9), random.randint(2, 8)
+                q, ans = f"{a} + {b} × {c} = ?", a + b * c
 
-            elif self.difficulty == "normal":
-                qtype = random.choice(["addsub", "mul", "paren", "pow"])
-                if qtype == "addsub":
-                    a, b = random.randint(15, 89), random.randint(15, 79)
-                    if random.random() < 0.5:
-                        q, ans = f"{a} + {b} = ?", a + b
-                    else:
-                        if a < b:
-                            a, b = b, a
-                        q, ans = f"{a} - {b} = ?", a - b
-                elif qtype == "mul":
-                    a, b = random.randint(11, 19), random.randint(3, 9)
-                    q, ans = f"{a} × {b} = ?", a * b
-                elif qtype == "paren":
-                    a, b, c = random.randint(2, 12), random.randint(2, 10), random.randint(2, 6)
-                    q, ans = f"({a} + {b}) × {c} = ?", (a + b) * c
-                else:
-                    a = random.randint(2, 12)
-                    q, ans = f"{a}² = ?", a * a
+        choices = {ans}
+        offsets = [-10, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 10]
+        while len(choices) < 4:
+            candidate = ans + random.choice(offsets)
+            if self.difficulty == "easy" and candidate < 0:
+                continue
+            choices.add(candidate)
 
-            else:  # hard
-                qtype = random.choice(["neg", "sqrt", "eq", "mix"])
-                if qtype == "neg":
-                    a = random.randint(-15, -2)
-                    b = random.randint(-12, 12)
-                    if b == 0:
-                        b = 5
-                    op = random.choice(["+", "-"])
-                    b_str = f"({b})" if b < 0 else str(b)
-                    ans = a + b if op == "+" else a - b
-                    q = f"{a} {op} {b_str} = ?"
-                elif qtype == "sqrt":
-                    ans = random.randint(2, 15)
-                    q = f"√{ans * ans} = ?"
-                elif qtype == "eq":
-                    label = "x の値を求めてください"
-                    a = random.randint(2, 7)
-                    x = random.randint(-6, 12)
-                    b = random.randint(-15, 15)
-                    c = a * x + b
-                    if b > 0:
-                        q = f"{a}x + {b} = {c}"
-                    elif b < 0:
-                        q = f"{a}x - {abs(b)} = {c}"
-                    else:
-                        q = f"{a}x = {c}"
-                    ans = x
-                else:
-                    a, b, c = random.randint(3, 15), random.randint(2, 9), random.randint(2, 8)
-                    q, ans = f"{a} + {b} × {c} = ?", a + b * c
+        choice_list = list(choices)
+        random.shuffle(choice_list)
 
-            # ダミーの選択肢を3つ生成
-            choices = {ans}
-            offsets = [-10, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 10]
-            while len(choices) < 4:
-                candidate = ans + random.choice(offsets)
-                if self.difficulty == "easy" and candidate < 0:
-                    continue
-                choices.add(candidate)
+        self.current_answer = ans
+        self.current_choices = choice_list
 
-            choice_list = list(choices)
-            random.shuffle(choice_list)
+        document.getElementById("question-label").innerText = label
+        document.getElementById("question-text").innerText = q
+        document.getElementById("feedback").innerText = ""
 
-            self.current_answer = ans
-            self.current_choices = choice_list
+        for i, val in enumerate(choice_list):
+            btn = document.getElementById(f"c-{i}")
+            btn.innerText = str(val)
+            btn.className = "choice-btn"
+            btn.disabled = False
 
-            document.getElementById
+    def update_stats_ui(self):
+        document.getElementById("score").innerText = str(self.score)
+        document.getElementById("combo").innerText = str(self.combo)
+        document.getElementById("time-left").innerText = str(max(0, self.time_left))
+        pct = max(0, (self.time_left / TOTAL_TIME) * 100)
+        document.getElementById("timer-bar").style.width = f"{pct}%"
+
+    def start(self, difficulty):
+        self.difficulty = difficulty
+        self.score = 0
+        self.combo = 0
+        self.max_combo = 0
+        self.correct_count = 0
+        self.total_count = 0
+        self.time_left = TOTAL_TIME
+        self.running = True
+        self.locked = False
+
+        self.update_stats_ui()
+        self.generate_question()
+        self.show_screen("game-screen")
+        asyncio.ensure_future(self.timer_loop())
+
+    async def timer_loop(self):
+        while self.running and self.time_left > 0:
+            await asyncio.sleep(1)
+            if not self.running:
+                break
+            self.time_left -= 1
+            self.update_stats_ui()
+        if self.running:
+            self.finish()
+
+    def finish(self):
+        self.running = False
+        acc = int((self.correct_count / self.total_count) * 100) if self.total_count > 0 else 0
+        document.getElementById("res-score").innerText = str(self.score)
+        document.getElementById("res-acc").innerText = f"{acc}%"
+        document.getElementById("res-count").innerText = f"{self.correct_count} / {self.total_count}"
+        document.getElementById("res-combo").innerText = str(self.max_combo)
+        self.show_screen("result-screen")
+
+    async def answer(self, idx):
+        if not self.running or self.locked:
+            return
+        self.locked = True
+        self.total_count += 1
+
+        selected = self.current_choices[idx]
+        fb_el = document.getElementById("feedback")
+
+        for i in range(4):
+            document.getElementById(f"c-{i}").disabled = True
+
+        if selected == self.current_answer:
+            self.correct_count += 1
+            self.combo += 1
+            if self.combo > self.max_combo:
+                self.max_combo = self.combo
+            bonus = 10 + (self.combo - 1) * 5
+            self.score += bonus
+            document.getElementById(f"c-{idx}").classList.add("correct")
+            fb_el.innerText = f"正解！ +{bonus}点"
+            fb_el.className = "fb-ok"
+        else:
+            self.combo = 0
+            document.getElementById(f"c-{idx}").classList.add("wrong")
+            correct_idx = self.current_choices.index(self.current_answer)
+            document.getElementById(f"c-{correct_idx}").classList.add("correct")
+            fb_el.innerText = f"残念！ 正解は {self.current_answer}"
+            fb_el.className = "fb-ng"
+
+        self.update_stats_ui()
+        await asyncio.sleep(0.55)
+
+        if self.running:
+            self.locked = False
+            self.generate_question()
+
+# py-click から呼ばれる関数群
+def start_easy(event):
+    game.start("easy")
+
+def start_normal(event):
+    game.start("normal")
+
+def start_hard(event):
+    game.start("hard")
+
+def go_home(event):
+    game.show_screen("start-screen")
+
+def ans_0(event):
+    asyncio.ensure_future(game.answer(0))
+
+def ans_1(event):
+    asyncio.ensure_future(game.answer(1))
+
+def ans_2(event):
+    asyncio.ensure_future(game.answer(2))
+
+def ans_3(event):
+    asyncio.ensure_future(game.answer(3))
+
+# 初期化と起動
+try:
+    game = MathQuizGame()
+    document.getElementById("loading").classList.add("hidden")
+    game.show_screen("start-screen")
+except Exception:
+    err_el = document.getElementById("error-box")
+    err_el.innerText = traceback.format_exc()
+    err_el.classList.remove("hidden")
+</script>
+</body>
+</html>
